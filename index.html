@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>📞 Аудио-звонок</title>
+    <style>
+        body { font-family: Arial; text-align: center; padding: 20px; }
+        .room { background: #f0f0f0; padding: 20px; margin: 20px; border-radius: 10px; }
+        input { padding: 10px; width: 200px; margin: 5px; }
+        button { 
+            padding: 12px 24px; background: #4CAF50; color: white; 
+            border: none; border-radius: 5px; cursor: pointer; margin: 5px;
+        }
+        .call { background: #2196F3; }
+        .end { background: #f44336; }
+        #status { margin: 20px; padding: 15px; background: #e0e0e0; border-radius: 5px; }
+    </style>
+</head>
+<body>
+    <h1>📞 Аудио-звонок 1 на 1</h1>
+    
+    <div class="room">
+        <h3>1. Создать комнату</h3>
+        <input type="text" id="roomName" placeholder="Имя комнаты" value="room123">
+        <button onclick="createRoom()">Создать</button>
+        <div id="roomLink" style="margin-top:10px;"></div>
+    </div>
+    
+    <div class="room">
+        <h3>2. Присоединиться</h3>
+        <input type="text" id="joinRoom" placeholder="ID комнаты друга">
+        <button onclick="joinRoom()" class="call">Присоединиться</button>
+    </div>
+    
+    <div id="status">Введите имя комнаты</div>
+    
+    <div style="display:none;" id="callControls">
+        <button onclick="toggleMute()" id="muteBtn">🔇 Выключить звук</button>
+        <button onclick="endCall()" class="end">📞 Завершить</button>
+    </div>
+
+    <script>
+        // Используем PeerJS с рабочим сервером
+        let peer;
+        let currentCall;
+        let localStream;
+        
+        // Создать комнату
+        async function createRoom() {
+            const roomName = document.getElementById('roomName').value.trim();
+            if(!roomName) return alert('Введите имя комнаты');
+            
+            updateStatus('🔄 Создаю комнату...');
+            
+            // Получаем микрофон
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                updateStatus('✅ Микрофон готов');
+            } catch(e) {
+                updateStatus('❌ Нет доступа к микрофону');
+                return;
+            }
+            
+            // Создаем Peer соединение
+            peer = new Peer(roomName, {
+                host: 'peerjs-server.herokuapp.com',
+                port: 443,
+                path: '/',
+                secure: true
+            });
+            
+            peer.on('open', (id) => {
+                updateStatus(`✅ Комната создана! ID: ${id}`);
+                
+                // Ссылка для друга
+                const link = window.location.href.split('?')[0] + `?room=${roomName}`;
+                document.getElementById('roomLink').innerHTML = `
+                    <strong>Ссылка для друга:</strong><br>
+                    <input type="text" value="${link}" readonly style="width:300px; margin-top:5px;">
+                    <button onclick="copyLink('${link}')">📋 Копировать</button>
+                `;
+            });
+            
+            // Ждем входящий звонок
+            peer.on('call', (call) => {
+                updateStatus('📞 Входящий звонок...');
+                answerCall(call);
+            });
+            
+            peer.on('error', (err) => {
+                console.error('Peer error:', err);
+                updateStatus('❌ Ошибка подключения');
+            });
+        }
+        
+        // Присоединиться к комнате
+        async function joinRoom() {
+            const roomName = document.getElementById('joinRoom').value.trim();
+            if(!roomName) return alert('Введите ID комнаты');
+            
+            updateStatus('🔄 Подключаюсь...');
+            
+            // Получаем микрофон
+            try {
+                localStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            } catch(e) {
+                updateStatus('❌ Нет доступа к микрофону');
+                return;
+            }
+            
+            // Создаем Peer
+            peer = new Peer(`guest-${Date.now()}`, {
+                host: 'peerjs-server.herokuapp.com',
+                port: 443,
+                path: '/',
+                secure: true
+            });
+            
+            peer.on('open', () => {
+                updateStatus('✅ Подключено, звоню...');
+                
+                // Звоним в комнату
+                currentCall = peer.call(roomName, localStream);
+                
+                currentCall.on('stream', (remoteStream) => {
+                    // Воспроизводим звук друга
+                    const audio = new Audio();
+                    audio.srcObject = remoteStream;
+                    audio.play();
+                    
+                    updateStatus('✅ Звонок установлен! Говорите 🎙️');
+                    document.getElementById('callControls').style.display = 'block';
+                });
+                
+                currentCall.on('close', () => {
+                    updateStatus('📞 Звонок завершен');
+                    endCall();
+                });
+            });
+        }
+        
+        // Ответить на звонок
+        function answerCall(call) {
+            if(confirm('Входящий звонок. Принять?')) {
+                call.answer(localStream);
+                currentCall = call;
+                
+                call.on('stream', (remoteStream) => {
+                    const audio = new Audio();
+                    audio.srcObject = remoteStream;
+                    audio.play();
+                    
+                    updateStatus('✅ Звонок принят! Говорите 🎙️');
+                    document.getElementById('callControls').style.display = 'block';
+                });
+            }
+        }
+        
+        // Выключить микрофон
+        function toggleMute() {
+            if(localStream) {
+                const track = localStream.getAudioTracks()[0];
+                if(track) {
+                    track.enabled = !track.enabled;
+                    document.getElementById('muteBtn').textContent = 
+                        track.enabled ? '🔇 Выключить звук' : '🔊 Включить звук';
+                }
+            }
+        }
+        
+        // Завершить звонок
+        function endCall() {
+            if(currentCall) currentCall.close();
+            if(peer) peer.destroy();
+            document.getElementById('callControls').style.display = 'none';
+            updateStatus('📞 Звонок завершен');
+        }
+        
+        // Копировать ссылку
+        function copyLink(link) {
+            navigator.clipboard.writeText(link);
+            alert('Ссылка скопирована! Отправьте другу.');
+        }
+        
+        function updateStatus(msg) {
+            document.getElementById('status').textContent = msg;
+        }
+        
+        // Автозагрузка если есть room в URL
+        window.addEventListener('load', () => {
+            const urlParams = new URLSearchParams(window.location.search);
+            const room = urlParams.get('room');
+            
+            if(room) {
+                document.getElementById('joinRoom').value = room;
+                setTimeout(() => joinRoom(), 1000);
+            }
+        });
+    </script>
+    
+    <!-- PeerJS библиотека -->
+    <script src="https://unpkg.com/peerjs@1.4.7/dist/peerjs.min.js"></script>
+</body>
+</html>
